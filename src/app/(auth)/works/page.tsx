@@ -8,8 +8,31 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { getStageLabel, WORK_STAGES } from '@/constants/stages';
 import {
   Search, Plus, ChevronRight, Filter, X, Building2,
-  Phone, User, Calendar, IndianRupee, ArrowUpDown, Check
+  Phone, User, Calendar, IndianRupee, ArrowUpDown, Check,
+  Globe, ExternalLink, FileText
 } from 'lucide-react';
+
+function isUrlOrDomain(str?: string): boolean {
+  if (!str) return false;
+  const s = str.trim().toLowerCase();
+  if (['no access to domain yet', 'incomplete', 'discontinued', 'on hold', 'no response from client'].includes(s)) {
+    return false;
+  }
+  return (
+    s.startsWith('http://') ||
+    s.startsWith('https://') ||
+    s.startsWith('www.') ||
+    s.includes('.com') ||
+    s.includes('.in') ||
+    s.includes('.org') ||
+    s.includes('.ae') ||
+    s.includes('.app') ||
+    s.includes('.store') ||
+    s.includes('.life') ||
+    s.includes('.co.uk') ||
+    s.includes('.net')
+  );
+}
 
 export default function WorksPage() {
   const router = useRouter();
@@ -26,7 +49,9 @@ export default function WorksPage() {
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [selectedDeveloper, setSelectedDeveloper] = useState('');
   const [selectedSalesperson, setSelectedSalesperson] = useState('');
-  const [sortBy, setSortBy] = useState<'updated' | 'deadline' | 'budget' | 'pending' | 'progress'>('updated');
+  const [recordTypeFilter, setRecordTypeFilter] = useState<'all' | 'current' | 'historical'>('all');
+  const [websiteFilter, setWebsiteFilter] = useState<'all' | 'has_website' | 'has_contact' | 'no_website'>('all');
+  const [sortBy, setSortBy] = useState<'updated' | 'id_asc' | 'id_desc' | 'deadline' | 'budget' | 'pending' | 'progress'>('updated');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   // Extract unique clients with project count
@@ -75,7 +100,7 @@ export default function WorksPage() {
   const filtered = useMemo(() => {
     let result = [...works];
 
-    // Universal Text Search (Project name, Work ID, Client name, Client phone, Company, Developer, Salesperson)
+    // Universal Text Search
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       const phoneDigitsOnly = q.replace(/\D/g, '');
@@ -90,8 +115,12 @@ export default function WorksPage() {
           w.clientName.toLowerCase().includes(q) ||
           w.companyName.toLowerCase().includes(q) ||
           w.developerName.toLowerCase().includes(q) ||
-          w.salespersonName.toLowerCase().includes(q) ||
+          (w.salespersonName && w.salespersonName.toLowerCase().includes(q)) ||
+          (w.website && w.website.toLowerCase().includes(q)) ||
           (w.notes && w.notes.toLowerCase().includes(q)) ||
+          (w.historicalNotes && w.historicalNotes.toLowerCase().includes(q)) ||
+          (w.paymentInfo && w.paymentInfo.toLowerCase().includes(q)) ||
+          (w.statusLabel && w.statusLabel.toLowerCase().includes(q)) ||
           phoneMatch
         );
       });
@@ -114,11 +143,33 @@ export default function WorksPage() {
       result = result.filter((w) => w.salespersonName === selectedSalesperson);
     }
 
+    // Record Type Filter (Historical vs Current)
+    if (recordTypeFilter === 'historical') {
+      result = result.filter((w) => w.isHistorical);
+    } else if (recordTypeFilter === 'current') {
+      result = result.filter((w) => !w.isHistorical);
+    }
+
+    // Website / Contact Filter
+    if (websiteFilter === 'has_website') {
+      result = result.filter((w) => Boolean(w.website && isUrlOrDomain(w.website)));
+    } else if (websiteFilter === 'has_contact') {
+      result = result.filter((w) => Boolean(w.clientPhone));
+    } else if (websiteFilter === 'no_website') {
+      result = result.filter((w) => !w.website || !isUrlOrDomain(w.website));
+    }
+
     // Stage Filter
     if (stageFilter === 'ongoing') {
-      result = result.filter((w) => w.currentStage !== 'COMPLETED');
+      result = result.filter((w) => w.currentStage !== 'COMPLETED' && w.currentStage !== 'HISTORICAL' && w.currentStage !== 'DISCONTINUED');
     } else if (stageFilter === 'completed') {
       result = result.filter((w) => w.currentStage === 'COMPLETED');
+    } else if (stageFilter === 'historical') {
+      result = result.filter((w) => w.isHistorical || w.currentStage === 'HISTORICAL');
+    } else if (stageFilter === 'on_hold') {
+      result = result.filter((w) => w.currentStage === 'ON_HOLD');
+    } else if (stageFilter === 'discontinued') {
+      result = result.filter((w) => w.currentStage === 'DISCONTINUED');
     } else if (stageFilter === 'design') {
       result = result.filter((w) => ['DESIGN', 'DESIGN_QC'].includes(w.currentStage));
     } else if (stageFilter === 'development') {
@@ -135,13 +186,21 @@ export default function WorksPage() {
     if (paymentFilter === 'pending') {
       result = result.filter((w) => w.remainingPayment > 0);
     } else if (paymentFilter === 'paid') {
-      result = result.filter((w) => w.remainingPayment === 0);
+      result = result.filter((w) => w.paymentInfo === 'Paid' || (w.totalBudget > 0 && w.remainingPayment === 0));
     } else if (paymentFilter === 'advance_only') {
       result = result.filter((w) => w.advanceReceived > 0 && w.secondPayment === 0 && w.finalPayment === 0);
+    } else if (paymentFilter === 'has_payment') {
+      result = result.filter((w) => Boolean(w.paymentInfo || w.advanceReceived > 0));
     }
 
     // Sort Logic
     result.sort((a, b) => {
+      if (sortBy === 'id_asc') {
+        return a.workId.localeCompare(b.workId);
+      }
+      if (sortBy === 'id_desc') {
+        return b.workId.localeCompare(a.workId);
+      }
       if (sortBy === 'deadline') {
         const dateA = a.expectedCompletionDate ? new Date(a.expectedCompletionDate).getTime() : Infinity;
         const dateB = b.expectedCompletionDate ? new Date(b.expectedCompletionDate).getTime() : Infinity;
@@ -156,8 +215,11 @@ export default function WorksPage() {
       if (sortBy === 'progress') {
         return b.progress - a.progress;
       }
-      // default: updated
-      return new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime();
+      // default: updated / recency, fallback to workId
+      const timeA = new Date(a.updatedAt || a.createdAt || 0).getTime();
+      const timeB = new Date(b.updatedAt || b.createdAt || 0).getTime();
+      if (timeB !== timeA) return timeB - timeA;
+      return a.workId.localeCompare(b.workId);
     });
 
     return result;
@@ -167,6 +229,8 @@ export default function WorksPage() {
     selectedClient,
     selectedDeveloper,
     selectedSalesperson,
+    recordTypeFilter,
+    websiteFilter,
     stageFilter,
     paymentFilter,
     sortBy,
@@ -179,6 +243,8 @@ export default function WorksPage() {
     paymentFilter !== 'all' ||
     selectedDeveloper ||
     selectedSalesperson ||
+    recordTypeFilter !== 'all' ||
+    websiteFilter !== 'all' ||
     sortBy !== 'updated';
 
   const resetAllFilters = () => {
@@ -188,6 +254,8 @@ export default function WorksPage() {
     setPaymentFilter('all');
     setSelectedDeveloper('');
     setSelectedSalesperson('');
+    setRecordTypeFilter('all');
+    setWebsiteFilter('all');
     setSortBy('updated');
   };
 
@@ -197,6 +265,9 @@ export default function WorksPage() {
     if (['DEVELOPMENT', 'DEVELOPMENT_QC'].includes(stage)) return 'text-blue-400 bg-blue-400/10 border-blue-400/20';
     if (stage === 'NEW') return 'text-ix-text-muted bg-ix-surface border-ix-border';
     if (['DEPLOYMENT', 'ONE_MONTH_SUPPORT'].includes(stage)) return 'text-emerald-400 bg-emerald-400/10 border-emerald-400/20';
+    if (stage === 'ON_HOLD') return 'text-amber-400 bg-amber-400/10 border-amber-400/20';
+    if (stage === 'DISCONTINUED') return 'text-rose-400 bg-rose-400/10 border-rose-400/20';
+    if (stage === 'HISTORICAL') return 'text-zinc-400 bg-zinc-800/60 border-zinc-700/50';
     return 'text-amber-400 bg-amber-400/10 border-amber-400/20';
   };
 
@@ -282,11 +353,14 @@ export default function WorksPage() {
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 flex-1">
           {[
             { label: 'All Works', value: 'all' },
+            { label: 'Historical', value: 'historical' },
             { label: 'Ongoing', value: 'ongoing' },
             { label: 'Pending Payment', value: 'pending-payment' },
             { label: 'Development', value: 'development' },
             { label: 'Design', value: 'design' },
             { label: 'Completed', value: 'completed' },
+            { label: 'On Hold', value: 'on_hold' },
+            { label: 'Discontinued', value: 'discontinued' },
             { label: 'New', value: 'new' },
           ].map((f) => (
             <button
@@ -306,7 +380,7 @@ export default function WorksPage() {
         <button
           onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors flex-shrink-0 ${
-            showAdvancedFilters || paymentFilter !== 'all' || selectedDeveloper || selectedSalesperson || sortBy !== 'updated'
+            showAdvancedFilters || paymentFilter !== 'all' || selectedDeveloper || selectedSalesperson || recordTypeFilter !== 'all' || websiteFilter !== 'all' || sortBy !== 'updated'
               ? 'bg-ix-green-dim border-ix-green/30 text-ix-green'
               : 'bg-ix-surface border-ix-border text-ix-text-secondary hover:text-ix-text'
           }`}
@@ -334,7 +408,36 @@ export default function WorksPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {/* Record Source */}
+            <div>
+              <label className="block text-xs text-ix-text-muted mb-1">Record Type</label>
+              <select
+                value={recordTypeFilter}
+                onChange={(e) => setRecordTypeFilter(e.target.value as any)}
+                className="w-full h-9 px-3 rounded-xl bg-ix-bg border border-ix-border text-xs focus:border-ix-green focus:outline-none"
+              >
+                <option value="all">All Records (Current & Historical)</option>
+                <option value="historical">Historical Imports Only</option>
+                <option value="current">Current Works Only</option>
+              </select>
+            </div>
+
+            {/* Website & Contact Filter */}
+            <div>
+              <label className="block text-xs text-ix-text-muted mb-1">Website & Contact</label>
+              <select
+                value={websiteFilter}
+                onChange={(e) => setWebsiteFilter(e.target.value as any)}
+                className="w-full h-9 px-3 rounded-xl bg-ix-bg border border-ix-border text-xs focus:border-ix-green focus:outline-none"
+              >
+                <option value="all">All (With or without web/contact)</option>
+                <option value="has_website">Has Web Link</option>
+                <option value="has_contact">Has Contact Number</option>
+                <option value="no_website">No Web Link</option>
+              </select>
+            </div>
+
             {/* Payment Status */}
             <div>
               <label className="block text-xs text-ix-text-muted mb-1">Payment Status</label>
@@ -345,8 +448,9 @@ export default function WorksPage() {
               >
                 <option value="all">All Payment Statuses</option>
                 <option value="pending">Pending Remaining Balance</option>
-                <option value="paid">Fully Settled (Paid)</option>
+                <option value="paid">Fully Settled / Paid</option>
                 <option value="advance_only">Advance Only</option>
+                <option value="has_payment">Has Recorded Payment</option>
               </select>
             </div>
 
@@ -369,13 +473,13 @@ export default function WorksPage() {
 
             {/* Salesperson Filter */}
             <div>
-              <label className="block text-xs text-ix-text-muted mb-1">Salesperson</label>
+              <label className="block text-xs text-ix-text-muted mb-1">Lead / Salesperson</label>
               <select
                 value={selectedSalesperson}
                 onChange={(e) => setSelectedSalesperson(e.target.value)}
                 className="w-full h-9 px-3 rounded-xl bg-ix-bg border border-ix-border text-xs focus:border-ix-green focus:outline-none"
               >
-                <option value="">All Salespersons ({salespersonOptions.length})</option>
+                <option value="">All Leads ({salespersonOptions.length})</option>
                 {salespersonOptions.map((sp) => (
                   <option key={sp} value={sp}>
                     {sp}
@@ -392,7 +496,9 @@ export default function WorksPage() {
                 onChange={(e) => setSortBy(e.target.value as any)}
                 className="w-full h-9 px-3 rounded-xl bg-ix-bg border border-ix-border text-xs focus:border-ix-green focus:outline-none"
               >
-                <option value="updated">Recently Updated</option>
+                <option value="updated">Default / Recency</option>
+                <option value="id_asc">Work ID (WRK-0001 → WRK-0197)</option>
+                <option value="id_desc">Work ID (WRK-0197 → WRK-0001)</option>
                 <option value="deadline">Earliest Deadline</option>
                 <option value="budget">Highest Budget</option>
                 <option value="pending">Highest Pending Balance</option>
@@ -425,6 +531,18 @@ export default function WorksPage() {
               <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setStageFilter('all')} />
             </span>
           )}
+          {recordTypeFilter !== 'all' && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
+              Type: {recordTypeFilter}
+              <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setRecordTypeFilter('all')} />
+            </span>
+          )}
+          {websiteFilter !== 'all' && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
+              Web: {websiteFilter}
+              <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setWebsiteFilter('all')} />
+            </span>
+          )}
           {paymentFilter !== 'all' && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
               Payment: {paymentFilter}
@@ -435,6 +553,12 @@ export default function WorksPage() {
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
               Dev: {selectedDeveloper}
               <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setSelectedDeveloper('')} />
+            </span>
+          )}
+          {selectedSalesperson && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
+              Lead: {selectedSalesperson}
+              <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setSelectedSalesperson('')} />
             </span>
           )}
           <button
@@ -448,112 +572,175 @@ export default function WorksPage() {
 
       {/* Work Cards List */}
       <div className="space-y-2.5 stagger-children">
-        {filtered.map((work) => (
-          <div
-            key={work.id}
-            onClick={() => router.push(`/works/${work.id}`)}
-            className="w-full rounded-2xl border border-ix-border bg-ix-surface p-4 text-left hover:bg-ix-surface-hover hover:border-ix-border-light transition-all group cursor-pointer active:scale-[0.99]"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                {/* Header tags */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-mono text-ix-text-muted">{work.workId}</span>
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${stageColor(
-                      work.currentStage
-                    )}`}
-                  >
-                    {getStageLabel(work.currentStage)}
-                  </span>
-                  {work.projectPackage && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-ix-bg text-ix-text-secondary border border-ix-border">
-                      {work.projectPackage}
-                    </span>
-                  )}
-                </div>
+        {filtered.map((work) => {
+          const isWeb = isUrlOrDomain(work.website);
+          const webUrl = isWeb && work.website ? (work.website.startsWith('http') ? work.website : `https://${work.website}`) : '';
 
-                {/* Company & Project Title */}
-                <h3 className="text-sm sm:text-base font-bold mt-1.5 truncate group-hover:text-ix-green transition-colors">
-                  {work.companyName || work.clientName}
-                </h3>
-                <p className="text-xs text-ix-text-muted mt-0.5 truncate">{work.projectName}</p>
-
-                {/* Client & Team Info */}
-                <div className="flex items-center gap-x-4 gap-y-1.5 mt-2.5 flex-wrap text-xs text-ix-text-secondary">
-                  <span className="flex items-center gap-1 truncate">
-                    <User className="w-3.5 h-3.5 text-ix-text-muted" />
-                    {work.clientName}
-                  </span>
-                  {work.clientPhone && (
-                    <a
-                      href={`tel:${work.clientPhone}`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex items-center gap-1 text-ix-text-muted hover:text-ix-green transition-colors"
+          return (
+            <div
+              key={work.id}
+              onClick={() => router.push(`/works/${work.id}`)}
+              className="w-full rounded-2xl border border-ix-border bg-ix-surface p-4 text-left hover:bg-ix-surface-hover hover:border-ix-border-light transition-all group cursor-pointer active:scale-[0.99]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0">
+                  {/* Header tags */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono font-semibold text-ix-text-secondary">{work.workId}</span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${stageColor(
+                        work.currentStage
+                      )}`}
                     >
-                      <Phone className="w-3.5 h-3.5" />
-                      {work.clientPhone}
-                    </a>
-                  )}
-                  <span className="text-ix-text-muted">
-                    Lead: <span className="text-ix-text font-medium">{work.developerName}</span>
-                  </span>
-                  {work.expectedCompletionDate && (
-                    <span className="flex items-center gap-1 text-ix-text-muted">
-                      <Calendar className="w-3.5 h-3.5" />
-                      Due: {formatDate(work.expectedCompletionDate)}
+                      {work.statusLabel || getStageLabel(work.currentStage)}
                     </span>
+                    {work.isHistorical && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 font-medium">
+                        Historical
+                      </span>
+                    )}
+                    {work.projectPackage && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-ix-bg text-ix-text-secondary border border-ix-border">
+                        {work.projectPackage}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Company & Project Title */}
+                  <h3 className="text-sm sm:text-base font-bold mt-1.5 truncate group-hover:text-ix-green transition-colors">
+                    {work.companyName || work.clientName}
+                  </h3>
+                  {work.projectName && work.projectName !== work.companyName && (
+                    <p className="text-xs text-ix-text-muted mt-0.5 truncate">{work.projectName}</p>
                   )}
+
+                  {/* Client, Contact, Team, & Website Info */}
+                  <div className="flex items-center gap-x-4 gap-y-1.5 mt-2.5 flex-wrap text-xs text-ix-text-secondary">
+                    {work.clientName && work.clientName !== work.companyName && (
+                      <span className="flex items-center gap-1 truncate">
+                        <User className="w-3.5 h-3.5 text-ix-text-muted" />
+                        {work.clientName}
+                      </span>
+                    )}
+                    {work.clientPhone && (
+                      <a
+                        href={`tel:${work.clientPhone}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex items-center gap-1 text-ix-text-muted hover:text-ix-green transition-colors"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        {work.clientPhone}
+                      </a>
+                    )}
+                    {work.salespersonName && (
+                      <span className="text-ix-text-muted">
+                        Lead: <span className="text-ix-text font-medium">{work.salespersonName}</span>
+                      </span>
+                    )}
+                    <span className="text-ix-text-muted">
+                      Dev: <span className="text-ix-text font-medium">{work.developerName}</span>
+                    </span>
+                    {work.website && (
+                      isWeb ? (
+                        <a
+                          href={webUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center gap-1 text-ix-green hover:underline truncate max-w-[220px]"
+                        >
+                          <Globe className="w-3.5 h-3.5 flex-shrink-0" />
+                          <span className="truncate">{work.website.replace(/^https?:\/\//, '')}</span>
+                          <ExternalLink className="w-3 h-3 flex-shrink-0 opacity-70" />
+                        </a>
+                      ) : (
+                        <span className="flex items-center gap-1 text-amber-400/90 bg-amber-400/10 px-2 py-0.5 rounded text-[11px] border border-amber-400/20">
+                          {work.website}
+                        </span>
+                      )
+                    )}
+                    {work.expectedCompletionDate && (
+                      <span className="flex items-center gap-1 text-ix-text-muted">
+                        <Calendar className="w-3.5 h-3.5" />
+                        Due: {formatDate(work.expectedCompletionDate)}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Notes snippet if present */}
+                  {work.notes && !['Discontinued', 'On hold'].includes(work.notes) && (
+                    <div className="mt-2 text-[11px] text-ix-text-muted flex items-center gap-1.5 bg-ix-bg/50 px-2.5 py-1 rounded-lg border border-ix-border/40 w-fit max-w-full truncate">
+                      <FileText className="w-3 h-3 text-ix-text-muted flex-shrink-0" />
+                      <span className="truncate text-ix-text-secondary">{work.notes}</span>
+                    </div>
+                  )}
+
+                  {/* Financial Summary Line */}
+                  <div className="flex items-center gap-3 mt-2.5 pt-2 border-t border-ix-border/50 text-xs flex-wrap">
+                    {work.paymentInfo ? (
+                      <span className="text-ix-text-muted">
+                        Payment:{' '}
+                        <span className="font-semibold text-ix-green">{work.paymentInfo}</span>
+                      </span>
+                    ) : work.totalBudget > 0 ? (
+                      <>
+                        <span className="text-ix-text-muted">
+                          Budget: <span className="font-semibold text-ix-text">{formatCurrency(work.totalBudget)}</span>
+                        </span>
+                        <span className="text-ix-text-muted">
+                          Collected:{' '}
+                          <span className="font-semibold text-ix-green">
+                            {formatCurrency(work.advanceReceived + work.secondPayment + work.finalPayment)}
+                          </span>
+                        </span>
+                        {work.remainingPayment > 0 ? (
+                          <span className="font-bold text-amber-400">
+                            Pending: {formatCurrency(work.remainingPayment)}
+                          </span>
+                        ) : (
+                          <span className="font-semibold text-ix-green flex items-center gap-0.5">
+                            <Check className="w-3.5 h-3.5" /> Fully Paid
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-ix-text-muted text-[11px]">Payment: Historical / Not Set</span>
+                    )}
+
+                    {work.developerPayment > 0 && (
+                      <span className="text-ix-text-muted text-[11px] ml-auto sm:ml-0">
+                        Dev Payout: <span className="text-ix-text font-medium">{formatCurrency(work.developerPayment)}</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                {/* Financial Summary Line (Owner / Admin) */}
-                <div className="flex items-center gap-3 mt-2.5 pt-2 border-t border-ix-border/50 text-xs">
-                  <span className="text-ix-text-muted">
-                    Budget: <span className="font-semibold text-ix-text">{formatCurrency(work.totalBudget)}</span>
-                  </span>
-                  <span className="text-ix-text-muted">
-                    Collected:{' '}
-                    <span className="font-semibold text-ix-green">
-                      {formatCurrency(work.advanceReceived + work.secondPayment + work.finalPayment)}
+                {/* Progress Ring & Arrow */}
+                <div className="flex flex-col items-end gap-2 flex-shrink-0">
+                  <div className="relative w-11 h-11">
+                    <svg className="w-11 h-11 -rotate-90" viewBox="0 0 36 36">
+                      <circle cx="18" cy="18" r="14" fill="none" stroke="#262626" strokeWidth="3" />
+                      <circle
+                        cx="18"
+                        cy="18"
+                        r="14"
+                        fill="none"
+                        stroke={work.currentStage === 'COMPLETED' ? '#00ff88' : work.currentStage === 'HISTORICAL' ? '#555555' : '#4488ff'}
+                        strokeWidth="3"
+                        strokeDasharray={`${work.progress * 0.88} 88`}
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold">
+                      {work.progress}%
                     </span>
-                  </span>
-                  {work.remainingPayment > 0 ? (
-                    <span className="font-bold text-amber-400">
-                      Pending: {formatCurrency(work.remainingPayment)}
-                    </span>
-                  ) : (
-                    <span className="font-semibold text-ix-green flex items-center gap-0.5">
-                      <Check className="w-3.5 h-3.5" /> Fully Paid
-                    </span>
-                  )}
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-ix-text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
-              </div>
-
-              {/* Progress Ring & Arrow */}
-              <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                <div className="relative w-11 h-11">
-                  <svg className="w-11 h-11 -rotate-90" viewBox="0 0 36 36">
-                    <circle cx="18" cy="18" r="14" fill="none" stroke="#262626" strokeWidth="3" />
-                    <circle
-                      cx="18"
-                      cy="18"
-                      r="14"
-                      fill="none"
-                      stroke={work.currentStage === 'COMPLETED' ? '#00ff88' : '#4488ff'}
-                      strokeWidth="3"
-                      strokeDasharray={`${work.progress * 0.88} 88`}
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold">
-                    {work.progress}%
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-ix-text-muted opacity-0 group-hover:opacity-100 transition-opacity" />
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {filtered.length === 0 && (
           <div className="text-center py-16 rounded-2xl border border-ix-border bg-ix-surface/50">

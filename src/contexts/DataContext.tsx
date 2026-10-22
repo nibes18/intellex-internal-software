@@ -20,6 +20,7 @@ import {
   addStudentToFirestore,
   addAlertToFirestore,
   updateAlertInFirestore,
+  updateWorkInFirestore,
   addPointTransactionToFirestore,
   addEvidenceToFirestore,
   COLLECTIONS,
@@ -44,6 +45,7 @@ interface DataContextType {
     date?: string;
   }) => void;
   addWork: (workData: Partial<Work>) => Work;
+  updateWork: (id: string, updates: Partial<Work>) => void;
   addStudent: (studentData: Partial<Student>) => Student;
   addAlert: (alertData: {
     title: string;
@@ -107,7 +109,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const savedPoints = localStorage.getItem(STORAGE_KEY_POINTS);
       const savedEvidence = localStorage.getItem(STORAGE_KEY_EVIDENCE);
 
-      if (savedWorks) setWorks(JSON.parse(savedWorks));
+      if (savedWorks) {
+        const parsedWorks: Work[] = JSON.parse(savedWorks);
+        const hasHistorical = parsedWorks.some((w) => w.isHistorical || w.workId?.startsWith('WRK-0'));
+        if (!hasHistorical) {
+          setWorks(demoWorks);
+          localStorage.setItem(STORAGE_KEY_WORKS, JSON.stringify(demoWorks));
+        } else {
+          setWorks(parsedWorks);
+        }
+      } else {
+        setWorks(demoWorks);
+      }
       if (savedStudents) setStudents(JSON.parse(savedStudents));
       if (savedAlerts) setAlerts(JSON.parse(savedAlerts));
       if (savedPoints) setPointTransactions(JSON.parse(savedPoints));
@@ -305,6 +318,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     },
     [works.length]
   );
+
+  // --- Update Work ---
+  const updateWork = useCallback((id: string, updates: Partial<Work>) => {
+    setWorks((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, ...updates, updatedAt: new Date().toISOString() } : w))
+    );
+    if (canUseFirestore()) {
+      updateWorkInFirestore(id, updates).catch((err) =>
+        console.error('[DataContext] Error updating work:', err)
+      );
+    }
+  }, []);
 
   // --- Add Student ---
   const addStudent = useCallback(
@@ -619,6 +644,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         syncStatus,
         addPayment,
         addWork,
+        updateWork,
         addStudent,
         addAlert,
         markAlertCompleted,

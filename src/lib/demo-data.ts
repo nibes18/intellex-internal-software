@@ -10,6 +10,7 @@ import type {
   PerformanceRecord, EvidenceRecord, StudentSkill, WorkUpdate,
   TimelineEvent, Salesperson, ProjectAssignment
 } from '@/types';
+import { historicalWorks } from './historical-data';
 
 // --- Students ---
 export const demoStudents: Student[] = [
@@ -96,7 +97,7 @@ export const demoStudents: Student[] = [
 ];
 
 // --- Works ---
-export const demoWorks: Work[] = [
+const initialDemoWorks: Work[] = [
   {
     id: '1', workId: 'W-2026-001', clientId: '1', clientName: 'Rajesh Kumar',
     clientPhone: '+91 99887 76655', clientEmail: 'rajesh@abcinteriors.com',
@@ -278,6 +279,8 @@ export const demoWorks: Work[] = [
     salesDate: '2026-07-15', notes: '', createdAt: '2026-07-20', updatedAt: '2026-08-28', createdBy: 'Owner',
   },
 ];
+
+export const demoWorks: Work[] = [...historicalWorks, ...initialDemoWorks];
 
 // --- Clients ---
 export const demoClients: Client[] = demoWorks

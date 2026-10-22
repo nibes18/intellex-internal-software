@@ -3,11 +3,11 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
+import { useData } from '@/contexts/DataContext';
 import {
   Search, X, Plus, Briefcase, IndianRupee, Bell,
   ArrowRight, Hash, Settings, Home, CheckCircle2, Clock
 } from 'lucide-react';
-import { demoWorks } from '@/lib/demo-data';
 
 interface CommandBarProps {
   isOpen: boolean;
@@ -27,6 +27,7 @@ export default function CommandBar({ isOpen, onClose }: CommandBarProps) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+  const { works } = useData();
 
   useEffect(() => {
     if (isOpen) {
@@ -91,20 +92,32 @@ export default function CommandBar({ isOpen, onClose }: CommandBarProps) {
     results.push(...matchedCommands);
 
     // Search works
-    const matchedWorks = demoWorks.filter(
-      (w) =>
+    const phoneDigitsOnly = q.replace(/\D/g, '');
+
+    const matchedWorks = works.filter((w) => {
+      const wPhoneDigits = (w.clientPhone || '').replace(/\D/g, '');
+      const phoneMatch = phoneDigitsOnly.length >= 3 && wPhoneDigits.includes(phoneDigitsOnly);
+
+      return (
         w.workId.toLowerCase().includes(q) ||
         w.projectName.toLowerCase().includes(q) ||
         w.clientName.toLowerCase().includes(q) ||
-        w.clientPhone.includes(q) ||
         w.companyName.toLowerCase().includes(q) ||
-        w.developerName.toLowerCase().includes(q)
-    );
+        w.salespersonName?.toLowerCase().includes(q) ||
+        w.developerName?.toLowerCase().includes(q) ||
+        (w.website && w.website.toLowerCase().includes(q)) ||
+        (w.notes && w.notes.toLowerCase().includes(q)) ||
+        (w.paymentInfo && w.paymentInfo.toLowerCase().includes(q)) ||
+        (w.statusLabel && w.statusLabel.toLowerCase().includes(q)) ||
+        phoneMatch
+      );
+    });
+
     results.push(
       ...matchedWorks.map((w) => ({
         id: `work-${w.id}`,
         label: `${w.workId} — ${w.companyName}`,
-        sublabel: `${w.projectName} • ${w.clientName} (${w.clientPhone}) • ${w.currentStage}`,
+        sublabel: `${w.projectName}${w.salespersonName ? ` • Lead: ${w.salespersonName}` : ''}${w.clientPhone ? ` • ${w.clientPhone}` : ''}${w.website ? ` • ${w.website}` : ''} • ${w.statusLabel || w.currentStage}`,
         icon: Briefcase,
         action: () => navigate(`/works/${w.id}`),
         category: 'Works',
@@ -112,7 +125,7 @@ export default function CommandBar({ isOpen, onClose }: CommandBarProps) {
     );
 
     return results.slice(0, 15);
-  }, [query]);
+  }, [query, works]);
 
   // Group suggestions by category
   const grouped = useMemo(() => {

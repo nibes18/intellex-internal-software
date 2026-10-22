@@ -12,6 +12,9 @@ export const WORK_STAGES: { key: WorkStage; label: string }[] = [
   { key: 'DEPLOYMENT', label: 'Deployment' },
   { key: 'ONE_MONTH_SUPPORT', label: '1-Month Support' },
   { key: 'COMPLETED', label: 'Completed' },
+  { key: 'ON_HOLD', label: 'On Hold' },
+  { key: 'DISCONTINUED', label: 'Discontinued' },
+  { key: 'HISTORICAL', label: 'Historical' },
 ];
 
 export function getStageIndex(stage: WorkStage): number {

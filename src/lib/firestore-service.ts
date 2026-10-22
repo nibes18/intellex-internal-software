@@ -29,7 +29,7 @@ export function canUseFirestore(): boolean {
 // Generate initial payments list from existing works
 export function generateInitialPayments(worksList: Work[]): Payment[] {
   const payments: Payment[] = [];
-  worksList.forEach((w) => {
+  worksList.filter((w) => !w.isHistorical).forEach((w) => {
     if (w.advanceReceived > 0) {
       payments.push({
         id: `pay-adv-${w.id}`,

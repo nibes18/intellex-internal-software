@@ -36,7 +36,10 @@ export type WorkStage =
   | 'FINAL_PAYMENT'
   | 'DEPLOYMENT'
   | 'ONE_MONTH_SUPPORT'
-  | 'COMPLETED';
+  | 'COMPLETED'
+  | 'HISTORICAL'
+  | 'ON_HOLD'
+  | 'DISCONTINUED';
 
 export type PaymentType =
   | 'Advance'
@@ -177,6 +180,12 @@ export interface Work {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  statusLabel?: string;
+  website?: string;
+  paymentInfo?: string;
+  isHistorical?: boolean;
+  source?: string;
+  historicalNotes?: string;
 }
 
 // Work without financial data — for Student Manager
@@ -204,6 +213,12 @@ export interface WorkRestricted {
   notes: string;
   createdAt: string;
   updatedAt: string;
+  statusLabel?: string;
+  website?: string;
+  paymentInfo?: string;
+  isHistorical?: boolean;
+  source?: string;
+  historicalNotes?: string;
 }
 
 export interface Payment {

@@ -40,13 +40,13 @@ export default function OwnerDashboard() {
     }
     // Fallback if payments not logged with current month: calculate from works active this month
     return works
-      .filter((w) => (w.updatedAt || w.startDate)?.startsWith(currentMonthKey))
+      .filter((w) => !w.isHistorical && (w.updatedAt || w.startDate)?.startsWith(currentMonthKey))
       .reduce((sum, w) => sum + (w.advanceReceived + w.secondPayment + w.finalPayment), 0);
   }, [payments, works, currentMonthKey]);
 
   // 3. This Month Spending (expenses on projects active this month)
   const thisMonthSpending = useMemo(() => {
-    const monthWorks = works.filter((w) => (w.updatedAt || w.startDate)?.startsWith(currentMonthKey));
+    const monthWorks = works.filter((w) => !w.isHistorical && (w.updatedAt || w.startDate)?.startsWith(currentMonthKey));
     return monthWorks.reduce(
       (sum, w) => sum + w.developerPayment + w.designerPayment + w.domainCost + w.hostingCost + w.otherExpenses,
       0

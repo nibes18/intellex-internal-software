@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Plus, X, Briefcase, Bell, IndianRupee } from 'lucide-react';
+import { Plus, X, Briefcase } from 'lucide-react';
 import AddPaymentModal from './AddPaymentModal';
 import AddWorkModal from './AddWorkModal';
 import AddAlertModal from './AddAlertModal';
@@ -19,20 +19,6 @@ export default function QuickActions() {
       action: () => setWorkModalOpen(true),
       color: 'text-blue-400',
       note: 'Create a new project',
-    },
-    {
-      label: 'New Alert',
-      icon: Bell,
-      action: () => setAlertModalOpen(true),
-      color: 'text-amber-400',
-      note: 'Broadcast an alert',
-    },
-    {
-      label: 'Add Payment',
-      icon: IndianRupee,
-      action: () => setPaymentModalOpen(true),
-      color: 'text-purple-400',
-      note: 'Record project payment',
     },
   ];
 

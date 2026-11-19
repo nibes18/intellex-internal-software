@@ -6,6 +6,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { getStageLabel, WORK_STAGES } from '@/constants/stages';
+import { isValidWebsite, splitLeadNames, getHistoricalBalance } from '@/lib/historical-import';
 import {
   Search, Plus, ChevronRight, Filter, X, Building2,
   Phone, User, Calendar, IndianRupee, ArrowUpDown, Check,
@@ -13,25 +14,12 @@ import {
 } from 'lucide-react';
 
 function isUrlOrDomain(str?: string): boolean {
-  if (!str) return false;
-  const s = str.trim().toLowerCase();
-  if (['no access to domain yet', 'incomplete', 'discontinued', 'on hold', 'no response from client'].includes(s)) {
-    return false;
-  }
-  return (
-    s.startsWith('http://') ||
-    s.startsWith('https://') ||
-    s.startsWith('www.') ||
-    s.includes('.com') ||
-    s.includes('.in') ||
-    s.includes('.org') ||
-    s.includes('.ae') ||
-    s.includes('.app') ||
-    s.includes('.store') ||
-    s.includes('.life') ||
-    s.includes('.co.uk') ||
-    s.includes('.net')
-  );
+  return isValidWebsite(str);
+}
+
+// "March (from other dates...)" -> "March"
+function sheetSectionOf(section?: string): string {
+  return (section || '').replace(/\s*\(.*\)\s*$/, '').trim();
 }
 
 export default function WorksPage() {
@@ -50,6 +38,7 @@ export default function WorksPage() {
   const [selectedDeveloper, setSelectedDeveloper] = useState('');
   const [selectedSalesperson, setSelectedSalesperson] = useState('');
   const [recordTypeFilter, setRecordTypeFilter] = useState<'all' | 'current' | 'historical'>('all');
+  const [selectedSheetSection, setSelectedSheetSection] = useState('');
   const [websiteFilter, setWebsiteFilter] = useState<'all' | 'has_website' | 'has_contact' | 'no_website'>('all');
   const [sortBy, setSortBy] = useState<'updated' | 'id_asc' | 'id_desc' | 'deadline' | 'budget' | 'pending' | 'progress'>('updated');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -87,13 +76,26 @@ export default function WorksPage() {
     return Array.from(set).sort();
   }, [works]);
 
-  // Extract unique salespersons
+  // Distinct individual lead names (case-insensitive: "RAHUL" and "Rahul" are one person)
   const salespersonOptions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    works.forEach((w) => {
+      splitLeadNames(w.salespersonName).forEach((name) => {
+        const key = name.toLowerCase();
+        if (!byKey.has(key)) byKey.set(key, name);
+      });
+    });
+    return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
+  }, [works]);
+
+  // Distinct sheet sections for historical works
+  const sheetSectionOptions = useMemo(() => {
     const set = new Set<string>();
     works.forEach((w) => {
-      if (w.salespersonName) set.add(w.salespersonName);
+      const s = sheetSectionOf(w.sheetSection);
+      if (s) set.add(s);
     });
-    return Array.from(set).sort();
+    return Array.from(set);
   }, [works]);
 
   // Filter & Search Logic
@@ -120,6 +122,9 @@ export default function WorksPage() {
           (w.notes && w.notes.toLowerCase().includes(q)) ||
           (w.historicalNotes && w.historicalNotes.toLowerCase().includes(q)) ||
           (w.paymentInfo && w.paymentInfo.toLowerCase().includes(q)) ||
+          (w.historicalPayoutEntries && w.historicalPayoutEntries.toLowerCase().includes(q)) ||
+          (w.paymentStatusText && w.paymentStatusText.toLowerCase().includes(q)) ||
+          (w.sheetSection && w.sheetSection.toLowerCase().includes(q)) ||
           (w.statusLabel && w.statusLabel.toLowerCase().includes(q)) ||
           phoneMatch
         );
@@ -138,9 +143,17 @@ export default function WorksPage() {
       result = result.filter((w) => w.developerName === selectedDeveloper);
     }
 
-    // Salesperson filter
+    // Lead filter: case-insensitive, matches when the lead is one of several names on a work
     if (selectedSalesperson) {
-      result = result.filter((w) => w.salespersonName === selectedSalesperson);
+      const target = selectedSalesperson.toLowerCase();
+      result = result.filter((w) =>
+        splitLeadNames(w.salespersonName).some((name) => name.toLowerCase() === target)
+      );
+    }
+
+    // Sheet section filter (historical records)
+    if (selectedSheetSection) {
+      result = result.filter((w) => sheetSectionOf(w.sheetSection) === selectedSheetSection);
     }
 
     // Record Type Filter (Historical vs Current)
@@ -186,9 +199,19 @@ export default function WorksPage() {
     if (paymentFilter === 'pending') {
       result = result.filter((w) => w.remainingPayment > 0);
     } else if (paymentFilter === 'paid') {
-      result = result.filter((w) => w.paymentInfo === 'Paid' || (w.totalBudget > 0 && w.remainingPayment === 0));
+      // Historical records count as Paid only when the source says "Paid"; amounts alone never imply it.
+      result = result.filter(
+        (w) =>
+          w.paymentInfo === 'Paid' ||
+          w.paymentStatusText === 'Paid' ||
+          (!w.isHistorical && w.totalBudget > 0 && w.remainingPayment === 0)
+      );
     } else if (paymentFilter === 'advance_only') {
       result = result.filter((w) => w.advanceReceived > 0 && w.secondPayment === 0 && w.finalPayment === 0);
+    } else if (paymentFilter === 'no_info') {
+      result = result.filter(
+        (w) => !w.advanceReceived && !w.paymentInfo && !w.paymentStatusText && w.secondPayment === 0 && w.finalPayment === 0
+      );
     } else if (paymentFilter === 'has_payment') {
       result = result.filter((w) => Boolean(w.paymentInfo || w.advanceReceived > 0));
     }
@@ -229,6 +252,7 @@ export default function WorksPage() {
     selectedClient,
     selectedDeveloper,
     selectedSalesperson,
+    selectedSheetSection,
     recordTypeFilter,
     websiteFilter,
     stageFilter,
@@ -243,6 +267,7 @@ export default function WorksPage() {
     paymentFilter !== 'all' ||
     selectedDeveloper ||
     selectedSalesperson ||
+    selectedSheetSection ||
     recordTypeFilter !== 'all' ||
     websiteFilter !== 'all' ||
     sortBy !== 'updated';
@@ -254,6 +279,7 @@ export default function WorksPage() {
     setPaymentFilter('all');
     setSelectedDeveloper('');
     setSelectedSalesperson('');
+    setSelectedSheetSection('');
     setRecordTypeFilter('all');
     setWebsiteFilter('all');
     setSortBy('updated');
@@ -271,8 +297,10 @@ export default function WorksPage() {
     return 'text-amber-400 bg-amber-400/10 border-amber-400/20';
   };
 
-  const totalFilteredBudget = filtered.reduce((s, w) => s + w.totalBudget, 0);
-  const totalFilteredPending = filtered.reduce((s, w) => s + w.remainingPayment, 0);
+  // Totals for the current filter/search result only
+  const totalFilteredBudget = filtered.reduce((s, w) => s + (w.totalBudget || 0), 0);
+  const totalFilteredAdvance = filtered.reduce((s, w) => s + (w.advanceReceived || 0), 0);
+  const totalFilteredPending = filtered.reduce((s, w) => s + (w.remainingPayment || 0), 0);
 
   return (
     <div className="space-y-4 animate-fade-in pb-6">
@@ -281,8 +309,10 @@ export default function WorksPage() {
         <div>
           <h1 className="text-xl font-bold">Works & Projects</h1>
           <p className="text-xs sm:text-sm text-ix-text-muted">
-            Showing {filtered.length} of {works.length} projects • Total Value:{' '}
+            Showing {filtered.length} of {works.length} works • Total Budget:{' '}
             <span className="text-ix-text font-semibold">{formatCurrency(totalFilteredBudget)}</span>
+            {' '}• Advance:{' '}
+            <span className="text-ix-green font-semibold">{formatCurrency(totalFilteredAdvance)}</span>
             {totalFilteredPending > 0 && (
               <span className="text-amber-400 ml-1 font-semibold">
                 ({formatCurrency(totalFilteredPending)} pending)
@@ -449,7 +479,8 @@ export default function WorksPage() {
                 <option value="all">All Payment Statuses</option>
                 <option value="pending">Pending Remaining Balance</option>
                 <option value="paid">Fully Settled / Paid</option>
-                <option value="advance_only">Advance Only</option>
+                <option value="advance_only">Advance Received</option>
+                <option value="no_info">No Payment Info</option>
                 <option value="has_payment">Has Recorded Payment</option>
               </select>
             </div>
@@ -488,6 +519,23 @@ export default function WorksPage() {
               </select>
             </div>
 
+            {/* Sheet Section (historical records) */}
+            <div>
+              <label className="block text-xs text-ix-text-muted mb-1">Sheet Section</label>
+              <select
+                value={selectedSheetSection}
+                onChange={(e) => setSelectedSheetSection(e.target.value)}
+                className="w-full h-9 px-3 rounded-xl bg-ix-bg border border-ix-border text-xs focus:border-ix-green focus:outline-none"
+              >
+                <option value="">All Sections</option>
+                {sheetSectionOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Sort By */}
             <div>
               <label className="block text-xs text-ix-text-muted mb-1">Sort Order</label>
@@ -497,8 +545,8 @@ export default function WorksPage() {
                 className="w-full h-9 px-3 rounded-xl bg-ix-bg border border-ix-border text-xs focus:border-ix-green focus:outline-none"
               >
                 <option value="updated">Default / Recency</option>
-                <option value="id_asc">Work ID (WRK-0001 → WRK-0197)</option>
-                <option value="id_desc">Work ID (WRK-0197 → WRK-0001)</option>
+                <option value="id_asc">Work ID (WRK-0001 → WRK-0205)</option>
+                <option value="id_desc">Work ID (WRK-0205 → WRK-0001)</option>
                 <option value="deadline">Earliest Deadline</option>
                 <option value="budget">Highest Budget</option>
                 <option value="pending">Highest Pending Balance</option>
@@ -559,6 +607,12 @@ export default function WorksPage() {
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
               Lead: {selectedSalesperson}
               <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setSelectedSalesperson('')} />
+            </span>
+          )}
+          {selectedSheetSection && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-ix-surface border border-ix-border text-ix-text">
+              Sheet: {selectedSheetSection}
+              <X className="w-3 h-3 cursor-pointer hover:text-ix-danger" onClick={() => setSelectedSheetSection('')} />
             </span>
           )}
           <button
@@ -677,7 +731,35 @@ export default function WorksPage() {
 
                   {/* Financial Summary Line */}
                   <div className="flex items-center gap-3 mt-2.5 pt-2 border-t border-ix-border/50 text-xs flex-wrap">
-                    {work.paymentInfo ? (
+                    {work.isHistorical ? (
+                      <>
+                        <span className="text-ix-text-muted">
+                          Budget:{' '}
+                          <span className="font-semibold text-ix-text">
+                            {work.totalBudget > 0 ? formatCurrency(work.totalBudget) : '—'}
+                          </span>
+                        </span>
+                        <span className="text-ix-text-muted">
+                          Advance:{' '}
+                          <span className="font-semibold text-ix-green">
+                            {work.advanceReceived > 0 ? formatCurrency(work.advanceReceived) : '—'}
+                          </span>
+                        </span>
+                        <span className="text-ix-text-muted">
+                          Balance:{' '}
+                          <span className="font-semibold text-ix-text">
+                            {getHistoricalBalance(work) === null
+                              ? 'Unknown'
+                              : formatCurrency(getHistoricalBalance(work) as number)}
+                          </span>
+                        </span>
+                        {work.paymentStatusText && (
+                          <span className="text-ix-text-muted">
+                            Payment: <span className="font-semibold text-ix-green">{work.paymentStatusText}</span>
+                          </span>
+                        )}
+                      </>
+                    ) : work.paymentInfo ? (
                       <span className="text-ix-text-muted">
                         Payment:{' '}
                         <span className="font-semibold text-ix-green">{work.paymentInfo}</span>

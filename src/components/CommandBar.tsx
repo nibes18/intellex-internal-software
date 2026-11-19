@@ -108,6 +108,9 @@ export default function CommandBar({ isOpen, onClose }: CommandBarProps) {
         (w.website && w.website.toLowerCase().includes(q)) ||
         (w.notes && w.notes.toLowerCase().includes(q)) ||
         (w.paymentInfo && w.paymentInfo.toLowerCase().includes(q)) ||
+        (w.historicalNotes && w.historicalNotes.toLowerCase().includes(q)) ||
+        (w.historicalPayoutEntries && w.historicalPayoutEntries.toLowerCase().includes(q)) ||
+        (w.paymentStatusText && w.paymentStatusText.toLowerCase().includes(q)) ||
         (w.statusLabel && w.statusLabel.toLowerCase().includes(q)) ||
         phoneMatch
       );

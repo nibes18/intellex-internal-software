@@ -13,27 +13,10 @@ import {
   Globe, ExternalLink, FileText, Edit3, Save, X, History, Check
 } from 'lucide-react';
 import AddPaymentModal from '@/components/AddPaymentModal';
+import { isValidWebsite, getHistoricalBalance } from '@/lib/historical-import';
 
 function isUrlOrDomain(str?: string): boolean {
-  if (!str) return false;
-  const s = str.trim().toLowerCase();
-  if (['no access to domain yet', 'incomplete', 'discontinued', 'on hold', 'no response from client'].includes(s)) {
-    return false;
-  }
-  return (
-    s.startsWith('http://') ||
-    s.startsWith('https://') ||
-    s.startsWith('www.') ||
-    s.includes('.com') ||
-    s.includes('.in') ||
-    s.includes('.org') ||
-    s.includes('.ae') ||
-    s.includes('.app') ||
-    s.includes('.store') ||
-    s.includes('.life') ||
-    s.includes('.co.uk') ||
-    s.includes('.net')
-  );
+  return isValidWebsite(str);
 }
 
 export default function WorkDetailPage() {
@@ -81,6 +64,7 @@ export default function WorkDetailPage() {
 
   const isWeb = isUrlOrDomain(work.website);
   const webUrl = isWeb && work.website ? (work.website.startsWith('http') ? work.website : `https://${work.website}`) : '';
+  const historicalBalance = work.isHistorical ? getHistoricalBalance(work) : null;
 
   const handleStartEdit = () => {
     setEditDeveloper(work.developerName || '');
@@ -363,6 +347,18 @@ export default function WorkDetailPage() {
               <span className="text-ix-text-muted">Company</span>
               <span className="text-right max-w-[200px] truncate">{work.companyName}</span>
             </div>
+            {work.isHistorical && (
+              <>
+                <div className="flex justify-between items-center">
+                  <span className="text-ix-text-muted">Sheet Date</span>
+                  <span>{work.sheetDate || 'Not given'}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-ix-text-muted">Sheet Section</span>
+                  <span className="text-right max-w-[200px] truncate">{work.sheetSection || 'Not given'}</span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between items-center">
               <span className="text-ix-text-muted">Package</span>
               <span>{work.projectPackage || 'Standard'}</span>
@@ -475,8 +471,62 @@ export default function WorkDetailPage() {
         </div>
       </div>
 
+      {/* 3a. HISTORICAL PAYMENT — OWNER ONLY, read-only source values (no transactions are created) */}
+      {isOwner && work.isHistorical && (
+        <div className="rounded-2xl border border-ix-border bg-ix-surface p-4">
+          <h2 className="font-semibold mb-3 flex items-center gap-2 text-sm text-ix-text">
+            <IndianRupee className="w-4 h-4 text-ix-text-muted" />
+            Payment Information (Historical)
+          </h2>
+          <div className="p-3 rounded-xl bg-ix-bg mb-3">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between">
+                <span className="text-ix-text-muted">Total Budget</span>
+                <span className="font-semibold">{work.totalBudget > 0 ? formatCurrency(work.totalBudget) : 'Not given'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ix-text-muted">Advance</span>
+                <span className="text-ix-green font-medium">
+                  {work.advanceReceived > 0 ? formatCurrency(work.advanceReceived) : 'Not given'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ix-text-muted">Payment Status</span>
+                <span className="font-medium">{work.paymentStatusText || 'Not given'}</span>
+              </div>
+              <div className="flex justify-between pt-1 border-t border-ix-border">
+                <span className="text-ix-text-muted">Balance</span>
+                <span className="font-semibold">
+                  {historicalBalance === null ? 'Unknown' : formatCurrency(historicalBalance)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ix-text-muted">Developer Cost</span>
+                <span>{work.developerCost ? formatCurrency(work.developerCost) : 'Not given'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ix-text-muted">Unlabeled Amount (column G)</span>
+                <span>{work.unlabeledAmount ? formatCurrency(work.unlabeledAmount) : 'Not given'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ix-text-muted">Payment Date</span>
+                <span>Unknown / Historical</span>
+              </div>
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-ix-bg">
+            <p className="text-[10px] text-ix-text-muted uppercase tracking-wider mb-1">
+              Historical Payout Entries (read-only text)
+            </p>
+            <p className="text-xs text-ix-text-secondary whitespace-pre-wrap">
+              {work.historicalPayoutEntries || 'None recorded'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* 3. PAYMENT & FINANCE — OWNER ONLY */}
-      {isOwner && (
+      {isOwner && !work.isHistorical && (
         <div className="rounded-2xl border border-ix-border bg-ix-surface p-4">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-semibold flex items-center gap-2 text-sm text-ix-text">
@@ -606,12 +656,20 @@ export default function WorkDetailPage() {
           <FileText className="w-4 h-4 text-ix-text-muted" />
           Project Notes
         </h2>
+        {work.historicalNotes && (
+          <div className="mb-3">
+            <p className="text-[10px] text-ix-text-muted uppercase tracking-wider mb-1">Historical note (from source)</p>
+            <div className="p-3 rounded-xl bg-ix-bg border border-ix-border text-xs sm:text-sm text-ix-text-secondary whitespace-pre-wrap">
+              {work.historicalNotes}
+            </div>
+          </div>
+        )}
         {work.notes ? (
           <div className="p-3 rounded-xl bg-ix-bg border border-ix-border text-xs sm:text-sm text-ix-text-secondary whitespace-pre-wrap">
             {work.notes}
           </div>
         ) : (
-          <p className="text-xs text-ix-text-muted italic">No notes recorded for this work.</p>
+          !work.historicalNotes && <p className="text-xs text-ix-text-muted italic">No notes recorded for this work.</p>
         )}
       </div>
 

@@ -186,6 +186,14 @@ export interface Work {
   isHistorical?: boolean;
   source?: string;
   historicalNotes?: string;
+  // Historical import fields (raw source values)
+  importVersion?: string;
+  developerCost?: number;
+  unlabeledAmount?: number;
+  paymentStatusText?: string;
+  historicalPayoutEntries?: string;
+  sheetDate?: string;
+  sheetSection?: string;
 }
 
 // Work without financial data — for Student Manager

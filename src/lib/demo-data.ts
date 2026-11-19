@@ -10,7 +10,7 @@ import type {
   PerformanceRecord, EvidenceRecord, StudentSkill, WorkUpdate,
   TimelineEvent, Salesperson, ProjectAssignment
 } from '@/types';
-import { historicalWorks } from './historical-data';
+import { historicalWorks } from './historical-import';
 
 // --- Students ---
 export const demoStudents: Student[] = [

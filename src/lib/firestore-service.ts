@@ -12,6 +12,7 @@ import {
 import { db, isFirebaseConfigured } from './firebase';
 import type { Work, Payment, Student, Client, Alert } from '@/types';
 import { demoWorks, demoStudents, demoClients, demoAlerts } from './demo-data';
+import { historicalWorks, HISTORICAL_IMPORT_VERSION } from './historical-import';
 
 export const COLLECTIONS = {
   WORKS: 'works',
@@ -134,6 +135,40 @@ export async function seedFirestoreIfEmpty(): Promise<boolean> {
   } catch (error) {
     console.error('[Firestore] Error seeding database:', error);
     return false;
+  }
+}
+
+/**
+ * Upgrade historical works in an existing database to the current import version.
+ * Records already on HISTORICAL_IMPORT_VERSION are left alone, so admin edits
+ * made after the import are never overwritten. Documents use the work's stable
+ * id (hist-N for WRK-000N), so running this again does not create duplicates.
+ */
+export async function syncHistoricalWorksInFirestore(): Promise<number> {
+  if (!canUseFirestore() || !db) return 0;
+
+  try {
+    const snapshot = await getDocs(collection(db, COLLECTIONS.WORKS));
+    const existing = new Map<string, Work>();
+    snapshot.forEach((d) => existing.set(d.id, d.data() as Work));
+
+    const batch = writeBatch(db);
+    let written = 0;
+    historicalWorks.forEach((work) => {
+      const current = existing.get(work.id);
+      if (current && current.importVersion === HISTORICAL_IMPORT_VERSION) return;
+      batch.set(doc(db!, COLLECTIONS.WORKS, work.id), work);
+      written += 1;
+    });
+
+    if (written > 0) {
+      await batch.commit();
+      console.log(`[Firestore] Historical works upgraded to ${HISTORICAL_IMPORT_VERSION}: ${written} records`);
+    }
+    return written;
+  } catch (error) {
+    console.error('[Firestore] Error syncing historical works:', error);
+    return 0;
   }
 }
 

@@ -10,9 +10,11 @@ import {
   demoPointTransactions,
   demoEvidenceRecords,
 } from '@/lib/demo-data';
+import { historicalWorks, HISTORICAL_IMPORT_VERSION } from '@/lib/historical-import';
 import {
   canUseFirestore,
   seedFirestoreIfEmpty,
+  syncHistoricalWorksInFirestore,
   subscribeToCollection,
   recordPaymentInFirestore,
   generateInitialPayments,
@@ -111,10 +113,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
       if (savedWorks) {
         const parsedWorks: Work[] = JSON.parse(savedWorks);
-        const hasHistorical = parsedWorks.some((w) => w.isHistorical || w.workId?.startsWith('WRK-0'));
-        if (!hasHistorical) {
-          setWorks(demoWorks);
-          localStorage.setItem(STORAGE_KEY_WORKS, JSON.stringify(demoWorks));
+        // Historical records from an older import version are replaced by the current import.
+        const savedHistorical = parsedWorks.filter((w) => w.isHistorical);
+        const historicalUpToDate =
+          savedHistorical.length === historicalWorks.length &&
+          savedHistorical.every((w) => w.importVersion === HISTORICAL_IMPORT_VERSION);
+        if (!historicalUpToDate) {
+          const refreshed = [...parsedWorks.filter((w) => !w.isHistorical), ...historicalWorks];
+          setWorks(refreshed);
         } else {
           setWorks(parsedWorks);
         }
@@ -168,6 +174,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     async function initFirestore() {
       try {
         await seedFirestoreIfEmpty();
+        await syncHistoricalWorksInFirestore();
         if (!isSubscribed) return;
         setIsLiveBackend(true);
         setSyncStatus('connected');
@@ -221,7 +228,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const addWork = useCallback(
     (workData: Partial<Work>): Work => {
       const id = String(Date.now());
-      const workId = `WRK-2026-${String(works.length + 1).padStart(3, '0')}`;
+      // New works continue after the highest existing WRK-NNNN id (historical import ends at WRK-0205).
+      const highestWorkNumber = works.reduce((max, w) => {
+        const m = /^WRK-(\d{4})$/.exec(w.workId || '');
+        return m ? Math.max(max, Number(m[1])) : max;
+      }, historicalWorks.length);
+      const workId = `WRK-${String(highestWorkNumber + 1).padStart(4, '0')}`;
       const totalBudget = Number(workData.totalBudget) || 0;
       const advanceReceived = Number(workData.advanceReceived) || 0;
       const remainingPayment = Math.max(0, totalBudget - advanceReceived);

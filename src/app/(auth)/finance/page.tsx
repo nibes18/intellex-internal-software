@@ -82,9 +82,11 @@ export default function FinancePage() {
   }, [payments, selectedMonth]);
 
   // Filtered Works for Selected Month (active, started, or with payments in this month)
+  // Historical imports are excluded: their amounts are never current revenue or spending.
   const monthWorks = useMemo(() => {
-    if (selectedMonth === 'all') return [...works];
+    if (selectedMonth === 'all') return works.filter((w) => !w.isHistorical);
     return works.filter((w) => {
+      if (w.isHistorical) return false;
       const startedInMonth = w.startDate?.startsWith(selectedMonth);
       const updatedInMonth = w.updatedAt?.startsWith(selectedMonth);
       const completedInMonth = w.actualCompletionDate?.startsWith(selectedMonth);

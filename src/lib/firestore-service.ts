@@ -146,6 +146,8 @@ export async function seedFirestoreIfEmpty(): Promise<boolean> {
  */
 export async function syncHistoricalWorksInFirestore(): Promise<number> {
   if (!canUseFirestore() || !db) return 0;
+  // Preview deployments set this flag so they never write the historical import to the live database.
+  if (process.env.NEXT_PUBLIC_DISABLE_HISTORICAL_SYNC === 'true') return 0;
 
   try {
     const snapshot = await getDocs(collection(db, COLLECTIONS.WORKS));

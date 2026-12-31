@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import CommandBar from '@/components/CommandBar';
 import QuickActions from '@/components/QuickActions';
+import WorksChat from '@/components/WorksChat';
 
 interface NavItem {
   label: string;
@@ -289,6 +290,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
       {/* Quick Actions FAB */}
       <QuickActions />
+
+      {/* Works chat (owner only) */}
+      <WorksChat />
     </div>
   );
 }

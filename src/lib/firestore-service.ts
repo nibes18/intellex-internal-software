@@ -10,9 +10,14 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
-import type { Work, Payment, Student, Client, Alert } from '@/types';
-import { demoWorks, demoStudents, demoClients, demoAlerts } from './demo-data';
+import type { Work, Payment, Student, Client, Alert, PointTransaction, EvidenceRecord } from '@/types';
 import { historicalWorks, HISTORICAL_IMPORT_VERSION } from './historical-import';
+
+// Every collection lives under one business: businesses/{businessId}/{collection}.
+// Firestore rules only allow members of that business to read or write it.
+export function businessCollection(businessId: string, name: string): string {
+  return `businesses/${businessId}/${name}`;
+}
 
 export const COLLECTIONS = {
   WORKS: 'works',
@@ -20,6 +25,8 @@ export const COLLECTIONS = {
   STUDENTS: 'students',
   CLIENTS: 'clients',
   ALERTS: 'alerts',
+  POINTS: 'point_transactions',
+  EVIDENCE: 'evidence_records',
 } as const;
 
 // Helper to check if Firestore is accessible
@@ -84,73 +91,18 @@ export function generateInitialPayments(worksList: Work[]): Payment[] {
 }
 
 /**
- * Seed Firestore with initial demo data if the 'works' collection is empty
- */
-export async function seedFirestoreIfEmpty(): Promise<boolean> {
-  if (!canUseFirestore() || !db) return false;
-
-  try {
-    const worksSnapshot = await getDocs(collection(db, COLLECTIONS.WORKS));
-    if (!worksSnapshot.empty) {
-      return false; // Already seeded
-    }
-
-    console.log('[Firestore] Empty database detected. Seeding initial CRM data...');
-    const batch = writeBatch(db);
-
-    // Seed works
-    demoWorks.forEach((work) => {
-      const ref = doc(db!, COLLECTIONS.WORKS, work.id);
-      batch.set(ref, work);
-    });
-
-    // Seed clients
-    demoClients.forEach((client) => {
-      const ref = doc(db!, COLLECTIONS.CLIENTS, client.id);
-      batch.set(ref, client);
-    });
-
-    // Seed students
-    demoStudents.forEach((student) => {
-      const ref = doc(db!, COLLECTIONS.STUDENTS, student.id);
-      batch.set(ref, student);
-    });
-
-    // Seed alerts
-    demoAlerts.forEach((alert) => {
-      const ref = doc(db!, COLLECTIONS.ALERTS, alert.id);
-      batch.set(ref, alert);
-    });
-
-    // Seed payments
-    const initialPayments = generateInitialPayments(demoWorks);
-    initialPayments.forEach((payment) => {
-      const ref = doc(db!, COLLECTIONS.PAYMENTS, payment.id);
-      batch.set(ref, payment);
-    });
-
-    await batch.commit();
-    console.log('[Firestore] CRM initial data successfully seeded to Firebase!');
-    return true;
-  } catch (error) {
-    console.error('[Firestore] Error seeding database:', error);
-    return false;
-  }
-}
-
-/**
  * Upgrade historical works in an existing database to the current import version.
  * Records already on HISTORICAL_IMPORT_VERSION are left alone, so admin edits
  * made after the import are never overwritten. Documents use the work's stable
  * id (hist-N for WRK-000N), so running this again does not create duplicates.
  */
-export async function syncHistoricalWorksInFirestore(): Promise<number> {
+export async function syncHistoricalWorksInFirestore(businessId: string): Promise<number> {
   if (!canUseFirestore() || !db) return 0;
   // Preview deployments set this flag so they never write the historical import to the live database.
   if (process.env.NEXT_PUBLIC_DISABLE_HISTORICAL_SYNC === 'true') return 0;
 
   try {
-    const snapshot = await getDocs(collection(db, COLLECTIONS.WORKS));
+    const snapshot = await getDocs(collection(db, businessCollection(businessId, COLLECTIONS.WORKS)));
     const existing = new Map<string, Work>();
     snapshot.forEach((d) => existing.set(d.id, d.data() as Work));
 
@@ -159,7 +111,7 @@ export async function syncHistoricalWorksInFirestore(): Promise<number> {
     historicalWorks.forEach((work) => {
       const current = existing.get(work.id);
       if (current && current.importVersion === HISTORICAL_IMPORT_VERSION) return;
-      batch.set(doc(db!, COLLECTIONS.WORKS, work.id), work);
+      batch.set(doc(db!, businessCollection(businessId, COLLECTIONS.WORKS), work.id), work);
       written += 1;
     });
 
@@ -178,6 +130,7 @@ export async function syncHistoricalWorksInFirestore(): Promise<number> {
  * Real-time subscription to a collection
  */
 export function subscribeToCollection<T>(
+  businessId: string,
   collectionName: string,
   onData: (data: T[]) => void,
   onError?: (error: Error) => void
@@ -185,7 +138,7 @@ export function subscribeToCollection<T>(
   if (!canUseFirestore() || !db) return null;
 
   try {
-    const q = query(collection(db, collectionName));
+    const q = query(collection(db, businessCollection(businessId, collectionName)));
     return onSnapshot(
       q,
       (snapshot) => {
@@ -209,7 +162,7 @@ export function subscribeToCollection<T>(
 /**
  * Record a payment in Firestore and update the associated work & client balances
  */
-export async function recordPaymentInFirestore(paymentData: {
+export async function recordPaymentInFirestore(businessId: string, paymentData: {
   workId: string;
   amount: number;
   type: 'Advance' | 'Second Payment' | 'Final Payment' | 'Other';
@@ -242,7 +195,7 @@ export async function recordPaymentInFirestore(paymentData: {
     const batch = writeBatch(db);
 
     // Save payment
-    const paymentRef = doc(db, COLLECTIONS.PAYMENTS, newPaymentId);
+    const paymentRef = doc(db, businessCollection(businessId, COLLECTIONS.PAYMENTS), newPaymentId);
     batch.set(paymentRef, paymentRecord);
 
     // Update work
@@ -276,7 +229,7 @@ export async function recordPaymentInFirestore(paymentData: {
           ? Math.max(0, totalCollected - totalExpenses)
           : paymentData.targetWork.actualProfit;
 
-      const workRef = doc(db, COLLECTIONS.WORKS, paymentData.workId);
+      const workRef = doc(db, businessCollection(businessId, COLLECTIONS.WORKS), paymentData.workId);
       batch.update(workRef, {
         advanceReceived,
         secondPayment,
@@ -289,7 +242,7 @@ export async function recordPaymentInFirestore(paymentData: {
 
     // Update client pending payment
     if (paymentData.targetClient) {
-      const clientRef = doc(db, COLLECTIONS.CLIENTS, paymentData.targetClient.id);
+      const clientRef = doc(db, businessCollection(businessId, COLLECTIONS.CLIENTS), paymentData.targetClient.id);
       batch.update(clientRef, {
         pendingPayment: Math.max(0, paymentData.targetClient.pendingPayment - paymentData.amount),
       });
@@ -306,11 +259,11 @@ export async function recordPaymentInFirestore(paymentData: {
 /**
  * Update a work document in Firestore
  */
-export async function updateWorkInFirestore(workId: string, updates: Partial<Work>): Promise<boolean> {
+export async function updateWorkInFirestore(businessId: string, workId: string, updates: Partial<Work>): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
-    const workRef = doc(db, COLLECTIONS.WORKS, workId);
+    const workRef = doc(db, businessCollection(businessId, COLLECTIONS.WORKS), workId);
     await updateDoc(workRef, updates);
     return true;
   } catch (error) {
@@ -322,11 +275,11 @@ export async function updateWorkInFirestore(workId: string, updates: Partial<Wor
 /**
  * Add a new work document in Firestore
  */
-export async function addWorkToFirestore(work: Work): Promise<boolean> {
+export async function addWorkToFirestore(businessId: string, work: Work): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
-    const workRef = doc(db, COLLECTIONS.WORKS, work.id);
+    const workRef = doc(db, businessCollection(businessId, COLLECTIONS.WORKS), work.id);
     await setDoc(workRef, work);
     return true;
   } catch (error) {
@@ -338,11 +291,11 @@ export async function addWorkToFirestore(work: Work): Promise<boolean> {
 /**
  * Add a new student document in Firestore
  */
-export async function addStudentToFirestore(student: Student): Promise<boolean> {
+export async function addStudentToFirestore(businessId: string, student: Student): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
-    const studentRef = doc(db, COLLECTIONS.STUDENTS, student.id);
+    const studentRef = doc(db, businessCollection(businessId, COLLECTIONS.STUDENTS), student.id);
     await setDoc(studentRef, student);
     return true;
   } catch (error) {
@@ -354,11 +307,11 @@ export async function addStudentToFirestore(student: Student): Promise<boolean> 
 /**
  * Add a new alert in Firestore
  */
-export async function addAlertToFirestore(alert: Alert): Promise<boolean> {
+export async function addAlertToFirestore(businessId: string, alert: Alert): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
-    const alertRef = doc(db, COLLECTIONS.ALERTS, alert.id);
+    const alertRef = doc(db, businessCollection(businessId, COLLECTIONS.ALERTS), alert.id);
     await setDoc(alertRef, alert);
     return true;
   } catch (error) {
@@ -370,11 +323,11 @@ export async function addAlertToFirestore(alert: Alert): Promise<boolean> {
 /**
  * Mark an alert as completed in Firestore
  */
-export async function updateAlertInFirestore(alertId: string, updates: Partial<Alert>): Promise<boolean> {
+export async function updateAlertInFirestore(businessId: string, alertId: string, updates: Partial<Alert>): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
-    const alertRef = doc(db, COLLECTIONS.ALERTS, alertId);
+    const alertRef = doc(db, businessCollection(businessId, COLLECTIONS.ALERTS), alertId);
     await updateDoc(alertRef, updates);
     return true;
   } catch (error) {
@@ -387,18 +340,19 @@ export async function updateAlertInFirestore(alertId: string, updates: Partial<A
  * Record a point transaction and update student points in Firestore
  */
 export async function addPointTransactionToFirestore(
+  businessId: string,
   studentId: string,
-  transaction: any,
+  transaction: PointTransaction,
   updatedPoints: { currentPoints: number; totalPositivePoints: number; totalNegativePoints: number }
 ): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
     const batch = writeBatch(db);
-    const pointRef = doc(db, 'point_transactions', transaction.id);
+    const pointRef = doc(db, businessCollection(businessId, COLLECTIONS.POINTS), transaction.id);
     batch.set(pointRef, { ...transaction, studentId });
 
-    const studentRef = doc(db, COLLECTIONS.STUDENTS, studentId);
+    const studentRef = doc(db, businessCollection(businessId, COLLECTIONS.STUDENTS), studentId);
     batch.update(studentRef, updatedPoints);
 
     await batch.commit();
@@ -413,13 +367,14 @@ export async function addPointTransactionToFirestore(
  * Record evidence in Firestore
  */
 export async function addEvidenceToFirestore(
+  businessId: string,
   studentId: string,
-  evidence: any
+  evidence: EvidenceRecord
 ): Promise<boolean> {
   if (!canUseFirestore() || !db) return false;
 
   try {
-    const evidenceRef = doc(db, 'evidence_records', evidence.id);
+    const evidenceRef = doc(db, businessCollection(businessId, COLLECTIONS.EVIDENCE), evidence.id);
     await setDoc(evidenceRef, { ...evidence, studentId });
     return true;
   } catch (error) {

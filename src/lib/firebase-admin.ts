@@ -20,6 +20,14 @@ if (hasConfig) {
     getApps().length === 0
       ? initializeApp({ credential: cert(serviceAccount) })
       : getApps()[0];
+} else if (
+  // Local development only: with both emulator hosts set, the Admin SDK needs no service account.
+  process.env.NODE_ENV !== 'production' &&
+  process.env.FIRESTORE_EMULATOR_HOST &&
+  process.env.FIREBASE_AUTH_EMULATOR_HOST &&
+  process.env.FIREBASE_PROJECT_ID
+) {
+  app = getApps().length === 0 ? initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID }) : getApps()[0];
 }
 
 export const adminAuth = app ? getAuth(app) : null;

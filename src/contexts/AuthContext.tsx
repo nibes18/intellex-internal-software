@@ -1,148 +1,277 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
-import type { UserRole } from '@/types';
-import { auth } from '@/lib/firebase';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  signInWithEmailAndPassword,
+  GoogleAuthProvider,
   createUserWithEmailAndPassword,
-  signOut,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User as FirebaseUser,
 } from 'firebase/auth';
+import type { UserRole } from '@/types';
+import { auth, isFirebaseConfigured } from '@/lib/firebase';
+
+// ---------------------------------------------------------------------------
+// Sign-in is Firebase Auth (email + password, or Google). Which businesses a
+// person can open, and their role in each, comes from the server (/api/session),
+// which reads membership documents. Nothing here grants access: Firestore rules
+// and the API routes check membership again on every read and request.
+// ---------------------------------------------------------------------------
+
+export interface BusinessSummary {
+  id: string;
+  name: string;
+  role: UserRole;
+  historicalImport: boolean;
+}
 
 interface AuthUser {
   uid: string;
   role: UserRole;
   name: string;
   email: string;
+  emailVerified: boolean;
 }
 
 interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   mounted: boolean;
-  login: (role: UserRole, password: string) => Promise<boolean>;
+  businesses: BusinessSummary[];
+  activeBusiness: BusinessSummary | null;
+  sessionError: string;
+  demoMode: boolean;
+  demoAvailable: boolean;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (name: string, email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  resendVerification: () => Promise<void>;
+  enterDemo: () => void;
   logout: () => void;
+  switchBusiness: (businessId: string) => Promise<void>;
+  refreshSession: () => Promise<void>;
+  /** fetch() with the caller's Firebase ID token attached. */
+  apiFetch: (path: string, init?: RequestInit) => Promise<Response>;
   isOwner: boolean;
   isManager: boolean;
+  canEdit: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const DEMO_CREDENTIALS: Record<UserRole, { password: string; user: AuthUser }> = {
-  owner: {
-    password: 'karnan2255',
-    user: {
-      uid: 'owner-001',
-      role: 'owner',
-      name: 'Owner',
-      email: 'owner@intellex.in',
-    },
-  },
-  student_manager: {
-    password: 'student000',
-    user: {
-      uid: 'manager-001',
-      role: 'student_manager',
-      name: 'Amal',
-      email: 'manager@intellex.in',
-    },
-  },
-};
+// Local sample data without Firebase is only offered outside production builds.
+const DEMO_AVAILABLE = !isFirebaseConfigured && process.env.NODE_ENV !== 'production';
+const DEMO_BUSINESS: BusinessSummary = { id: 'demo', name: 'Demo business', role: 'owner', historicalImport: true };
+
+export function authErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-login-credentials':
+      return 'Wrong email or password.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Sign in instead.';
+    case 'auth/weak-password':
+      return 'Choose a password with at least 8 characters.';
+    case 'auth/invalid-email':
+      return 'Enter a valid email address.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Wait a few minutes and try again.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in was cancelled.';
+    case 'auth/network-request-failed':
+      return 'No connection. Check your internet and try again.';
+    default:
+      return 'Could not sign in. Please try again.';
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
+  const [businesses, setBusinesses] = useState<BusinessSummary[]>([]);
+  const [activeBusinessId, setActiveBusinessId] = useState<string | null>(null);
+  const [sessionName, setSessionName] = useState('');
+  const [sessionError, setSessionError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [mounted, setMounted] = useState(!isFirebaseConfigured);
+  const [demoMode, setDemoMode] = useState(false);
+  const userRef = useRef<FirebaseUser | null>(null);
 
-  // Read localStorage only after mount (client-side) to avoid hydration mismatch
-  useEffect(() => {
-    const stored = localStorage.getItem('intellex_user');
-    if (stored) {
-      try {
-        setUser(JSON.parse(stored));
-      } catch {
-        // corrupted storage, ignore
-      }
-    }
-    setMounted(true);
+  const apiFetch = useCallback(async (path: string, init?: RequestInit) => {
+    const current = userRef.current;
+    if (!current) throw new Error('Not signed in');
+    const token = await current.getIdToken();
+    const headers = new Headers(init?.headers);
+    headers.set('Authorization', `Bearer ${token}`);
+    if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    return fetch(path, { ...init, headers });
   }, []);
 
-  // Listen to Firebase Auth state changes
+  const applySession = useCallback(async (res: Response) => {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBusinesses([]);
+      setActiveBusinessId(null);
+      setSessionError(data.error || 'Could not load your account. Please try again.');
+      return;
+    }
+    setSessionError('');
+    setSessionName(data.name || '');
+    setBusinesses(data.businesses || []);
+    setActiveBusinessId(data.activeBusinessId || null);
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    if (!userRef.current) return;
+    try {
+      await applySession(await apiFetch('/api/session'));
+    } catch {
+      setSessionError('Could not reach the server. Check your connection and try again.');
+    }
+  }, [apiFetch, applySession]);
+
   useEffect(() => {
     if (!auth) return;
-
-    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
-      if (fbUser && fbUser.email) {
-        // Identify role from email or existing state
-        const role: UserRole = fbUser.email.includes('owner') ? 'owner' : 'student_manager';
-        const mappedUser: AuthUser = {
-          uid: fbUser.uid,
-          role,
-          name: role === 'owner' ? 'Owner' : 'Amal',
-          email: fbUser.email,
-        };
-        setUser(mappedUser);
-        localStorage.setItem('intellex_user', JSON.stringify(mappedUser));
+    return onAuthStateChanged(auth, async (next) => {
+      userRef.current = next;
+      setFbUser(next);
+      if (next) {
+        await refreshSession();
+      } else {
+        setBusinesses([]);
+        setActiveBusinessId(null);
+        setSessionError('');
       }
+      setMounted(true);
     });
+  }, [refreshSession]);
 
-    return () => unsubscribe();
-  }, []);
-
-  const login = useCallback(async (role: UserRole, password: string): Promise<boolean> => {
+  const run = useCallback(async (fn: () => Promise<void>) => {
     setLoading(true);
     try {
-      const creds = DEMO_CREDENTIALS[role];
-      if (!creds || creds.password !== password) {
-        return false;
-      }
-
-      // Try Firebase Auth if configured
-      if (auth) {
-        try {
-          await signInWithEmailAndPassword(auth, creds.user.email, password);
-        } catch (authErr: any) {
-          // If user doesn't exist yet in new project, create the user
-          if (
-            authErr.code === 'auth/user-not-found' ||
-            authErr.code === 'auth/invalid-credential' ||
-            authErr.code === 'auth/invalid-login-credentials'
-          ) {
-            try {
-              await createUserWithEmailAndPassword(auth, creds.user.email, password);
-            } catch (createErr) {
-              console.warn('[AuthContext] Firebase create user notice:', createErr);
-            }
-          }
-        }
-      }
-
-      // Set user state
-      setUser(creds.user);
-      localStorage.setItem('intellex_user', JSON.stringify(creds.user));
-      return true;
+      await fn();
     } finally {
       setLoading(false);
     }
   }, []);
 
-  const logout = useCallback(() => {
-    if (auth) {
-      signOut(auth).catch((err) => console.warn('[AuthContext] Firebase signOut error:', err));
-    }
-    setUser(null);
-    localStorage.removeItem('intellex_user');
+  const signIn = useCallback(
+    (email: string, password: string) =>
+      run(async () => {
+        if (!auth) throw new Error('Firebase is not configured');
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      }),
+    [run]
+  );
+
+  const signUp = useCallback(
+    (name: string, email: string, password: string) =>
+      run(async () => {
+        if (!auth) throw new Error('Firebase is not configured');
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        if (name.trim()) await updateProfile(cred.user, { displayName: name.trim() });
+        // Invitations are only accepted for verified addresses.
+        await sendEmailVerification(cred.user).catch(() => undefined);
+      }),
+    [run]
+  );
+
+  const signInWithGoogle = useCallback(
+    () =>
+      run(async () => {
+        if (!auth) throw new Error('Firebase is not configured');
+        await signInWithPopup(auth, new GoogleAuthProvider());
+      }),
+    [run]
+  );
+
+  const resetPassword = useCallback(async (email: string) => {
+    if (!auth) throw new Error('Firebase is not configured');
+    await sendPasswordResetEmail(auth, email.trim());
   }, []);
 
+  const resendVerification = useCallback(async () => {
+    if (userRef.current) await sendEmailVerification(userRef.current);
+  }, []);
+
+  const clearLocalCaches = () => {
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('intellex_') || k.startsWith('adminlink_'))
+        .forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // storage unavailable
+    }
+  };
+
+  const logout = useCallback(() => {
+    clearLocalCaches(); // cached works must not stay on a shared device
+    setDemoMode(false);
+    if (auth) signOut(auth).catch(() => undefined);
+  }, []);
+
+  const switchBusiness = useCallback(
+    async (businessId: string) => {
+      if (demoMode) return;
+      const res = await apiFetch('/api/session', { method: 'POST', body: JSON.stringify({ businessId }) });
+      await applySession(res);
+    },
+    [apiFetch, applySession, demoMode]
+  );
+
+  const enterDemo = useCallback(() => {
+    if (DEMO_AVAILABLE) setDemoMode(true);
+  }, []);
+
+  const activeBusiness = useMemo(() => {
+    if (demoMode) return DEMO_BUSINESS;
+    return businesses.find((b) => b.id === activeBusinessId) || null;
+  }, [businesses, activeBusinessId, demoMode]);
+
+  const user = useMemo<AuthUser | null>(() => {
+    if (demoMode) return { uid: 'demo-user', role: 'owner', name: 'Demo', email: 'demo@localhost', emailVerified: true };
+    if (!fbUser) return null;
+    return {
+      uid: fbUser.uid,
+      role: activeBusiness?.role || 'viewer',
+      name: fbUser.displayName || sessionName || (fbUser.email || '').split('@')[0] || 'User',
+      email: fbUser.email || '',
+      emailVerified: fbUser.emailVerified,
+    };
+  }, [fbUser, activeBusiness, sessionName, demoMode]);
+
+  const role = activeBusiness?.role;
   const value: AuthContextType = {
     user,
     loading,
     mounted,
-    login,
+    businesses: demoMode ? [DEMO_BUSINESS] : businesses,
+    activeBusiness,
+    sessionError,
+    demoMode,
+    demoAvailable: DEMO_AVAILABLE,
+    signIn,
+    signUp,
+    signInWithGoogle,
+    resetPassword,
+    resendVerification,
+    enterDemo,
     logout,
-    isOwner: user?.role === 'owner',
-    isManager: user?.role === 'student_manager',
+    switchBusiness,
+    refreshSession,
+    apiFetch,
+    isOwner: role === 'owner',
+    isManager: role === 'manager',
+    canEdit: role === 'owner' || role === 'manager',
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

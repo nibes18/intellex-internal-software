@@ -1,6 +1,6 @@
 import type { UserRole } from '@/types';
 
-// Fields that are hidden from the Student Manager
+// Fields that are hidden from everyone except the owner
 export const OWNER_ONLY_WORK_FIELDS = [
   'totalBudget',
   'advanceReceived',
@@ -24,13 +24,15 @@ export const ROUTE_PERMISSIONS: Record<string, UserRole[]> = {
   '/owner': ['owner'],
   '/owner/finance': ['owner'],
   '/payments': ['owner'],
-  '/manager': ['student_manager'],
-  '/students': ['owner', 'student_manager'],
-  '/works': ['owner', 'student_manager'],
-  '/clients': ['owner', 'student_manager'],
-  '/alerts': ['owner', 'student_manager'],
-  '/reports': ['owner', 'student_manager'],
-  '/search': ['owner', 'student_manager'],
+  '/manager': ['manager'],
+  '/team': ['owner'],
+  '/memory': ['owner', 'manager'],
+  '/students': ['owner', 'manager', 'viewer'],
+  '/works': ['owner', 'manager', 'viewer'],
+  '/clients': ['owner', 'manager', 'viewer'],
+  '/alerts': ['owner', 'manager', 'viewer'],
+  '/reports': ['owner', 'manager', 'viewer'],
+  '/search': ['owner', 'manager', 'viewer'],
 };
 
 // Features available per role
@@ -57,7 +59,8 @@ export const ROLE_FEATURES: Record<UserRole, string[]> = {
     'system_settings',
     'delete_archive',
   ],
-  student_manager: [
+  viewer: ['view_student_profiles', 'view_work_restricted', 'view_audit_logs'],
+  manager: [
     'student_crud',
     'view_student_profiles',
     'manage_points',

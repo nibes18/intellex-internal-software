@@ -6,17 +6,26 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "sample-questions": "tsx scripts/sample-questions.ts",
+    "migrate:business": "tsx scripts/migrate-to-business.ts",
+    "create:business": "tsx scripts/create-business.ts",
+    "test:rules": "npx --yes firebase-tools@14.11.0 emulators:exec --only firestore --project adminlink-rules-test \"node --import tsx --test tests/rules/*.test.ts\""
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "firebase": "^12.18.0",
     "firebase-admin": "^14.3.0",
     "lucide-react": "^1.39.0",
     "next": "16.3.4",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -24,6 +33,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tailwindcss": "^4",
+    "tsx": "^4.23.18",
     "typescript": "^5"
   }
 }

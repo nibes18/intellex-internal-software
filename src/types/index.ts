@@ -5,7 +5,8 @@
 
 // --- Enums ---
 
-export type UserRole = 'owner' | 'student_manager';
+// Role of a signed-in user inside the active business.
+export type UserRole = 'owner' | 'manager' | 'viewer';
 
 export type StudentStatus =
   | 'Active'

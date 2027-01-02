@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import {
   Home, Briefcase, Users, IndianRupee, Search, BarChart3,
   Bell, LogOut, Menu, X, ChevronRight, Settings, FileText,
-  Award, UserCheck
+  Award, UserCheck, Brain, Building2, ChevronDown, Check, RefreshCw
 } from 'lucide-react';
 import CommandBar from '@/components/CommandBar';
 import QuickActions from '@/components/QuickActions';
@@ -38,7 +38,12 @@ const MOBILE_BOTTOM_NAV: NavItem[] = [
 ];
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
-  const { user, logout, mounted } = useAuth();
+  const {
+    user, logout, mounted, businesses, activeBusiness, switchBusiness, sessionError, refreshSession,
+    isOwner, canEdit, resendVerification,
+  } = useAuth();
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [verifySent, setVerifySent] = useState(false);
   const { isLiveBackend } = useData();
   const router = useRouter();
   const pathname = usePathname();
@@ -51,10 +56,54 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
     }
   }, [user, mounted, router]);
 
-  // Don't render until client has hydrated and checked localStorage
+  // Don't render until Firebase Auth has reported whether someone is signed in
   if (!mounted || !user) return null;
 
-  const allNav = [...ADMIN_NAV, ...ADMIN_SIDEBAR_EXTRA];
+  // Signed in, but not a member of any business (or the session could not be loaded).
+  if (!activeBusiness) {
+    return (
+      <div className="min-h-screen bg-ix-bg text-ix-text flex items-center justify-center p-6">
+        <div className="w-full max-w-sm rounded-2xl border border-ix-border bg-ix-surface p-6 space-y-4">
+          <h1 className="text-lg font-bold">{sessionError ? 'Could not load your account' : 'No business yet'}</h1>
+          <p className="text-sm text-ix-text-secondary">
+            {sessionError ||
+              `You're signed in as ${user.email}, but this account isn't a member of any business. Ask the owner to invite this email address from the Team page.`}
+          </p>
+          {!sessionError && !user.emailVerified && (
+            <p className="text-sm text-ix-text-secondary">
+              Invitations only apply once your email is verified.{' '}
+              <button
+                className="text-ix-green underline"
+                onClick={() => resendVerification().then(() => setVerifySent(true)).catch(() => setVerifySent(true))}
+              >
+                {verifySent ? 'Verification email sent' : 'Send the verification email again'}
+              </button>
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={() => refreshSession()}
+              className="flex-1 h-11 rounded-xl bg-ix-green text-ix-bg text-sm font-semibold flex items-center justify-center gap-2"
+            >
+              <RefreshCw className="w-4 h-4" /> Check again
+            </button>
+            <button onClick={logout} className="flex-1 h-11 rounded-xl border border-ix-border text-sm font-medium">
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const managementNav: NavItem[] = [
+    ADMIN_SIDEBAR_EXTRA[0],
+    ...(canEdit ? [{ label: 'Memory', icon: Brain, href: '/memory' }] : []),
+    ...(isOwner ? [{ label: 'Team', icon: Users, href: '/team' }] : []),
+    ADMIN_SIDEBAR_EXTRA[1],
+  ];
+  const allNav = [...ADMIN_NAV, ...managementNav];
+  const initials = activeBusiness.name.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'AL';
 
   const isActive = (href: string) => {
     if (href === '/owner') return pathname === '/owner';
@@ -75,14 +124,51 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div
-              onClick={() => router.push('/owner')}
-              className="flex items-center gap-2 cursor-pointer"
-            >
-              <div className="w-7 h-7 rounded-lg bg-ix-green flex items-center justify-center shadow-md shadow-ix-green/20">
-                <span className="text-ix-bg font-bold text-xs">IX</span>
-              </div>
-              <span className="font-bold text-sm tracking-wide hidden sm:block">INTELLEX</span>
+            <div className="relative">
+              <button
+                onClick={() => (businesses.length > 1 ? setSwitcherOpen(!switcherOpen) : router.push('/owner'))}
+                aria-haspopup={businesses.length > 1 ? 'listbox' : undefined}
+                aria-expanded={switcherOpen}
+                aria-label={businesses.length > 1 ? `Business: ${activeBusiness.name}. Switch business` : activeBusiness.name}
+                className="flex items-center gap-2 rounded-lg py-1 pr-1.5 hover:bg-ix-surface transition-colors"
+              >
+                <div className="w-7 h-7 rounded-lg bg-ix-green flex items-center justify-center shadow-md shadow-ix-green/20">
+                  <span className="text-ix-bg font-bold text-xs">{initials}</span>
+                </div>
+                <span className="font-bold text-sm tracking-wide hidden sm:block max-w-[9rem] truncate">{activeBusiness.name}</span>
+                {businesses.length > 1 && <ChevronDown className="w-3.5 h-3.5 text-ix-text-muted" />}
+              </button>
+              {switcherOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setSwitcherOpen(false)} />
+                  <ul role="listbox" className="absolute left-0 top-full mt-2 z-50 w-64 rounded-xl border border-ix-border bg-ix-surface shadow-2xl p-1.5">
+                    <li className="px-2.5 py-1.5 text-[10px] font-semibold text-ix-text-muted uppercase tracking-widest">Your businesses</li>
+                    {businesses.map((b) => (
+                      <li key={b.id}>
+                        <button
+                          role="option"
+                          aria-selected={b.id === activeBusiness.id}
+                          onClick={async () => {
+                            setSwitcherOpen(false);
+                            if (b.id !== activeBusiness.id) {
+                              await switchBusiness(b.id);
+                              router.push('/owner');
+                            }
+                          }}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg text-left text-sm hover:bg-ix-bg"
+                        >
+                          <Building2 className="w-4 h-4 text-ix-text-muted flex-shrink-0" />
+                          <span className="flex-1 min-w-0">
+                            <span className="block truncate font-medium">{b.name}</span>
+                            <span className="block text-[11px] text-ix-text-muted capitalize">{b.role}</span>
+                          </span>
+                          {b.id === activeBusiness.id && <Check className="w-4 h-4 text-ix-green" />}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
           </div>
 
@@ -150,7 +236,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="px-3 py-2 mt-4 text-[10px] font-semibold text-ix-text-muted uppercase tracking-widest">
             Management
           </div>
-          {ADMIN_SIDEBAR_EXTRA.map((item) => (
+          {managementNav.map((item) => (
             <button
               key={item.href}
               onClick={() => router.push(item.href)}
@@ -175,7 +261,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold truncate">{user.name}</p>
               <p className="text-xs text-ix-text-muted truncate">
-                Admin / Company Operations
+                <span className="capitalize">{user.role}</span> · {activeBusiness.name}
               </p>
             </div>
           </div>
@@ -193,9 +279,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             <div className="flex items-center justify-between p-4 border-b border-ix-border">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-ix-green flex items-center justify-center">
-                  <span className="text-ix-bg font-bold text-xs">IX</span>
+                  <span className="text-ix-bg font-bold text-xs">{initials}</span>
                 </div>
-                <span className="font-bold text-sm">INTELLEX ADMIN</span>
+                <span className="font-bold text-sm truncate max-w-[10rem]">{activeBusiness.name}</span>
               </div>
               <button
                 onClick={() => setSidebarOpen(false)}
@@ -288,11 +374,11 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         onClose={() => setCommandBarOpen(false)}
       />
 
-      {/* Quick Actions FAB */}
-      <QuickActions />
+      {/* Quick Actions FAB (people who can change data) */}
+      {canEdit && <QuickActions />}
 
-      {/* Works chat (owner only) */}
-      <WorksChat />
+      {/* AI assistant, scoped to the active business. Remounts when the business changes. */}
+      <WorksChat key={activeBusiness.id} />
     </div>
   );
 }

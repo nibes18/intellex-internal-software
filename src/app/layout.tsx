@@ -4,8 +4,8 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import { DataProvider } from "@/contexts/DataContext";
 
 export const metadata: Metadata = {
-  title: "AdminLink | Intellex Operations & Management",
-  description: "Intellex AdminLink — Internal company operations, project lifecycle, and financial management.",
+  title: "AdminLink | Operations & Management",
+  description: "AdminLink: works, finance and an AI assistant for your business.",
 };
 
 export default function RootLayout({

@@ -4,7 +4,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Shield, LogOut } from 'lucide-react';
 
 export default function SettingsPage() {
-  const { user, logout, isOwner } = useAuth();
+  const { user, logout, isOwner, activeBusiness } = useAuth();
+  const roleLabel = user?.role === 'owner' ? 'Owner (full access)' : user?.role === 'manager' ? 'Manager (no finance)' : 'Viewer (read only)';
 
   return (
     <div className="max-w-lg mx-auto space-y-6 animate-fade-in">
@@ -19,7 +20,7 @@ export default function SettingsPage() {
             <h2 className="font-semibold text-lg">{user?.name}</h2>
             <p className="text-sm text-ix-text-muted">{user?.email}</p>
             <span className="text-xs text-ix-green mt-0.5 inline-block">
-              {isOwner ? 'Owner' : 'Student Manager'}
+              {activeBusiness?.name}
             </span>
           </div>
         </div>
@@ -27,14 +28,22 @@ export default function SettingsPage() {
         <div className="space-y-3 border-t border-ix-border pt-4">
           <div className="flex justify-between text-sm py-1">
             <span className="text-ix-text-muted">Role</span>
-            <span>{isOwner ? 'Owner (Full Access)' : 'Student Manager (Restricted)'}</span>
+            <span>{roleLabel}</span>
           </div>
           <div className="flex justify-between text-sm py-1">
             <span className="text-ix-text-muted">System</span>
-            <span>Intellex Management System v1.0</span>
+            <span>AdminLink v1.0</span>
           </div>
         </div>
       </div>
+
+      {isOwner && (
+        <p className="rounded-2xl border border-ix-border bg-ix-surface p-4 text-xs leading-relaxed text-ix-text-secondary">
+          The Ask assistant is powered by Anthropic&apos;s Claude. When someone asks a question, the works that match it
+          and this business&apos;s saved memory are sent to Anthropic&apos;s API to write the answer. The full database
+          is never sent, and other businesses can&apos;t see your data.
+        </p>
+      )}
 
       <button
         onClick={logout}
